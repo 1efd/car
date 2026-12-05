@@ -2,6 +2,10 @@
 
 一个基于 **Three.js** 的迈凯伦 F1 赛车 3D 交互展示页。纯深色极简视觉，支持 360° 旋转、滚轮缩放、右键平移，赛车自动旋转并与实时速度数字联动。全部代码集中在单个 `index.html` 中，无构建步骤、无前端框架。
 
+**在线体验**：<https://37nvpb6xl9ibgwzqrwv.traesite.cn>
+
+> 页面依赖 jsDelivr 加载 Three.js，访问时需保持联网。
+
 ## 功能特性
 
 - **单文件交付**：HTML / CSS / JavaScript 全部内联，双击即可运行
