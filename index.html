@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0a0a0a" />
+<title>McLaren F1 · 3D Interactive</title>
+
+<style>
+  /* ============================================================
+   * 设计变量：背景色 / 迈凯伦“木瓜橙” / 文字色
+   * ============================================================ */
+  :root {
+    --bg: #0a0a0a;
+    --papaya: #ff8000;
+    --papaya-deep: #ff3d00;
+    --paper: #ffffff;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    font-family: "Helvetica Neue", "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--paper);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* 防止移动端长按选中 / 双击缩放 */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  /* ============================================================
+   * 3D 画布：铺满视口，位于所有 UI 之下
+   * ============================================================ */
+  #stage {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+  }
+
+  #stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    /* 交给 OrbitControls 处理手势，禁止浏览器默认的滚动/缩放 */
+    touch-action: none;
+    cursor: grab;
+  }
+
+  #stage canvas:active { cursor: grabbing; }
+
+  /* ============================================================
+   * 左侧标题：白色半透明、无衬线粗体、字号随视口自适应
+   * ============================================================ */
+  .brand {
+    position: fixed;
+    left: clamp(18px, 4vw, 72px);
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 4;
+    font-size: clamp(44px, 10.2vw, 170px);
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: -0.05em;
+    line-height: 0.82;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.10);            /* 白色半透明水印质感 */
+    text-shadow: 0 0 90px rgba(255, 128, 0, 0.10);
+    user-select: none;
+    pointer-events: none;
+    will-change: font-size;
+  }
+
+  /* ============================================================
+   * 右上角速度面板：橙色渐变数字 + 发光 + 单位
+   * ============================================================ */
+  .speed {
+    position: fixed;
+    top: clamp(18px, 4.2vh, 46px);
+    right: clamp(18px, 4vw, 66px);
+    z-index: 6;
+    text-align: center;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  .speed__value {
+    display: inline-block;
+    min-width: 3.05ch;                            /* 固定宽度，数字跳变时不抖动 */
+    font-size: clamp(56px, 8.2vw, 126px);
+    font-weight: 800;
+    line-height: 0.92;
+    letter-spacing: -0.055em;
+    font-variant-numeric: tabular-nums;            /* 等宽数字 */
+    font-feature-settings: "tnum" 1;
+    text-align: center;
+    background: linear-gradient(180deg, #fff2da 0%, #ffc46b 26%, #ff8000 62%, #ff3d00 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 0 26px rgba(255, 110, 0, 0.45));
+    transform-origin: 50% 60%;
+    will-change: filter, transform;
+  }
+
+  .speed__unit {
+    margin-top: 6px;
+    font-size: clamp(10px, 0.95vw, 13px);
+    font-weight: 500;
+    letter-spacing: 0.55em;
+    padding-left: 0.55em;                          /* 补偿字间距带来的视觉偏移 */
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.52);
+  }
+
+  /* ============================================================
+   * 加载层：首屏遮罩，模型就绪后淡出
+   * ============================================================ */
+  .loader {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    background: var(--bg);
+    transition: opacity 0.7s ease;
+  }
+
+  .loader.is-hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .loader__brand {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.62em;
+    padding-left: 0.62em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .loader__bar {
+    width: min(230px, 46vw);
+    height: 2px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .loader__bar i {
+    display: block;
+    width: 42%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, var(--papaya), transparent);
+    animation: loaderSlide 1.15s ease-in-out infinite;
+  }
+
+  @keyframes loaderSlide {
+    from { transform: translateX(-115%); }
+    to   { transform: translateX(265%); }
+  }
+
+  .loader__text {
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: rgba(255, 255, 255, 0.32);
+    text-align: center;
+    padding: 0 24px;
+    line-height: 1.8;
+  }
+
+  /* ============================================================
+   * 轻量提示条：模型加载失败等友好提示（非核心 UI）
+   * ============================================================ */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    z-index: 20;
+    transform: translate(-50%, 14px);
+    padding: 11px 20px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    background: rgba(22, 22, 22, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    color: rgba(255, 255, 255, 0.66);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.4s ease, transform 0.4s ease;
+  }
+
+  .toast.is-visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  /* ============================================================
+   * 移动端适配：缩小标题与速度字号，保证不遮挡赛车主体
+   * ============================================================ */
+  @media (max-width: 820px) {
+    .brand {
+      top: auto;
+      bottom: clamp(18px, 5vh, 42px);
+      transform: none;
+      font-size: clamp(36px, 12.5vw, 76px);
+      color: rgba(255, 255, 255, 0.09);
+    }
+
+    .speed {
+      top: max(16px, env(safe-area-inset-top, 0px));
+      right: 18px;
+    }
+
+    .speed__value { font-size: clamp(48px, 13vw, 76px); }
+    .speed__unit  { margin-top: 2px; font-size: 9px; }
+  }
+
+  /* 横屏手机：高度很小，标题与面板进一步压缩 */
+  @media (max-height: 480px) {
+    .brand { font-size: clamp(30px, 7vw, 54px); bottom: 12px; }
+    .speed__value { font-size: clamp(38px, 7vw, 58px); }
+    .speed { top: 12px; }
+  }
+</style>
+
+<!-- ============================================================
+     Three.js 依赖（官方 jsDelivr CDN，版本锁定 0.158.0）
+     说明：r148 起官方移除了 examples/js 下的 UMD 版 OrbitControls，
+     因此这里通过 importmap 使用同版本的 ESM 模块（仍是官方 CDN 同版本文件）。
+     ============================================================ -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+  <!-- 3D 舞台 -->
+  <div id="stage">
+    <canvas id="scene"></canvas>
+  </div>
+
+  <!-- 左侧标题 -->
+  <h1 class="brand">McLaren</h1>
+
+  <!-- 右上角速度面板 -->
+  <aside class="speed" aria-label="当前车速">
+    <div class="speed__value" id="speedValue">0</div>
+    <div class="speed__unit">km/h</div>
+  </aside>
+
+  <!-- 加载遮罩 -->
+  <div class="loader" id="loader">
+    <div class="loader__brand">McLaren</div>
+    <div class="loader__bar"><i></i></div>
+    <div class="loader__text" id="loaderText">正在构建赛车模型…</div>
+  </div>
+
+  <!-- 轻量提示 -->
+  <div class="toast" id="toast"></div>
+
+  <noscript>
+    <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#0a0a0a;z-index:99;">
+      需要启用 JavaScript 才能查看 3D 赛车
+    </div>
+  </noscript>
+
+  <!-- CDN 兜底提示：若 8 秒内三维场景仍未就绪，给出可读的失败原因 -->
+  <script>
+    window.__mclarenReady = false;
+    window.setTimeout(function () {
+      if (window.__mclarenReady) return;
+      var text = document.getElementById('loaderText');
+      if (text) {
+        text.innerHTML = '三维引擎加载超时<br/>请检查网络（Three.js CDN）后刷新页面';
+      }
+    }, 8000);
+  </script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+/* ================================================================
+ * 0. 全局配置与工具
+ * ================================================================ */
+
+/** 是否为触屏设备：影响像素比、阴影开关、模型细节等级 */
+const IS_TOUCH = window.matchMedia('(hover: none)').matches || navigator.maxTouchPoints > 0;
+const IS_MOBILE = window.innerWidth < 820 || IS_TOUCH;
+
+/**
+ * 外部 GLB 模型地址（可选增强）
+ * ------------------------------------------------------------
+ * CGTrader 的迈凯伦模型需要登录后下载，官方页面不提供可直接热链的 GLB，
+ * 因此默认使用下方「内置程序化迈凯伦模型」保证 100% 可运行。
+ * 拿到模型文件后，把 glb 放到本文件同目录并取消下一行注释即可自动优先加载；
+ * 也可以填入任意你自己托管的 CDN 直链（必须允许跨域）。
+ */
+const MODEL_URLS = [
+  // './mclaren-f1.glb',
+  // 'https://your-cdn.example.com/mclaren-f1.glb',
+];
+
+/** 车长归一化目标（单位：米），用于外部模型缩放 */
+const CAR_LENGTH = 5.7;
+
+/** 相机注视点（车身视觉中心，略高于地面） */
+const TARGET = new THREE.Vector3(0, 0.52, 0);
+
+const canvas = document.getElementById('scene');
+const loaderEl = document.getElementById('loader');
+const loaderTextEl = document.getElementById('loaderText');
+const toastEl = document.getElementById('toast');
+const speedEl = document.getElementById('speedValue');
+
+let toastTimer = 0;
+/** 底部轻提示，6 秒后自动消失 */
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.add('is-visible');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('is-visible'), 6000);
+}
+
+/** 致命错误提示（WebGL 不可用等） */
+function showFatal(message) {
+  loaderTextEl.innerHTML = message;
+  loaderEl.classList.remove('is-hidden');
+}
+
+/* ================================================================
+ * 1. 渲染器 / 场景 / 相机
+ * ================================================================ */
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,                    // 开启抗锯齿，车身线条更干净
+    alpha: false,
+    powerPreference: 'high-performance',
+  });
+} catch (err) {
+  showFatal('当前浏览器不支持 WebGL<br/>请升级 Chrome / Edge / Safari 后重试');
+  throw err;
+}
+
+/* 像素比上限：桌面 2，移动端 1.6，避免高分屏过绘导致掉帧 */
+const PIXEL_RATIO_CAP = IS_MOBILE ? 1.6 : 2;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;              // 正确的 sRGB 输出
+renderer.toneMapping = THREE.ACESFilmicToneMapping;            // 电影级色调映射，金属高光更真实
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = !IS_MOBILE;                       // 移动端关闭阴影，优先流畅度
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0a);                  // 纯深色极简背景
+
+/* 相机：32° 视角接近人眼长焦，车身不易透视变形 */
+const camera = new THREE.PerspectiveCamera(
+  32,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  200
+);
+
+/* ----------------------------------------------------------------
+ * 1.1 影棚环境贴图（用 Canvas 程序化生成，避免额外的 HDR 依赖）
+ * 作用：给车漆、轮毂、碳纤维提供金属反射，让质感更真实
+ * ---------------------------------------------------------------- */
+function buildEnvironmentTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024;
+  cv.height = 512;
+  const ctx = cv.getContext('2d');
+
+  // 深色渐变天空
+  const sky = ctx.createLinearGradient(0, 0, 0, 512);
+  sky.addColorStop(0.0, '#39414b');
+  sky.addColorStop(0.36, '#1a1e23');
+  sky.addColorStop(0.52, '#0c0d0f');
+  sky.addColorStop(1.0, '#050505');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // 顶部柔光箱（主高光）：亮度收敛，避免车顶漆面过曝发白
+  const box = ctx.createRadialGradient(300, 70, 10, 300, 70, 240);
+  box.addColorStop(0, 'rgba(255,255,255,0.72)');
+  box.addColorStop(0.5, 'rgba(230,240,255,0.26)');
+  box.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = box;
+  ctx.fillRect(0, 0, 700, 320);
+
+  // 右侧条形灯（制造一道清晰的车身反光）
+  const strip = ctx.createLinearGradient(690, 0, 830, 0);
+  strip.addColorStop(0, 'rgba(255,255,255,0)');
+  strip.addColorStop(0.5, 'rgba(255,255,255,0.55)');
+  strip.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = strip;
+  ctx.fillRect(690, 40, 140, 300);
+
+  // 橙色反光带（呼应迈凯伦涂装）
+  const orange = ctx.createLinearGradient(0, 300, 1024, 360);
+  orange.addColorStop(0, 'rgba(255,110,0,0)');
+  orange.addColorStop(0.45, 'rgba(255,110,0,0.42)');
+  orange.addColorStop(1, 'rgba(255,60,0,0)');
+  ctx.fillStyle = orange;
+  ctx.fillRect(0, 290, 1024, 80);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+scene.environment = pmrem.fromEquirectangular(buildEnvironmentTexture()).texture;
+pmrem.dispose();
+
+/* ----------------------------------------------------------------
+ * 1.2 灯光：主光 + 橙色轮廓光 + 冷色补光 + 环境半球光
+ * ---------------------------------------------------------------- */
+scene.add(new THREE.HemisphereLight(0xbfd6ff, 0x0a0a0a, 0.55));
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+keyLight.position.set(6.5, 9, 7.5);                 // 右前上方主光，突出车头与侧面
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 1;
+keyLight.shadow.camera.far = 40;
+keyLight.shadow.camera.left = -7;
+keyLight.shadow.camera.right = 7;
+keyLight.shadow.camera.top = 7;
+keyLight.shadow.camera.bottom = -7;
+keyLight.shadow.bias = -0.0006;
+keyLight.shadow.normalBias = 0.02;
+keyLight.shadow.radius = 3;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0xff7418, 1.7);
+rimLight.position.set(-7.5, 4.2, -6.5);             // 左后橙色轮廓光，让车身边缘“亮起来”
+scene.add(rimLight);
+
+const fillLight = new THREE.DirectionalLight(0x4b74ff, 0.65);
+fillLight.position.set(-4, 2.5, 8);                 // 左前冷色补光，避免暗部死黑
+scene.add(fillLight);
+
+/* ================================================================
+ * 2. 程序化贴图（涂装标识 / 碳纤维 / 轮毂 / 接地阴影）
+ *    全部用 Canvas 生成，无需额外图片资源，单文件即可运行
+ * ================================================================ */
+
+const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+/** 创建 Canvas 贴图并统一设置 sRGB 与各向异性过滤 */
+function canvasTexture(width, height, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = width;
+  cv.height = height;
+  const ctx = cv.getContext('2d');
+  draw(ctx, width, height);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 圆角矩形路径工具（兼容不支持 ctx.roundRect 的浏览器） */
+function roundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* 碳纤维编织纹理 */
+const carbonTex = canvasTexture(64, 64, (ctx) => {
+  ctx.fillStyle = '#121212';
+  ctx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    for (let x = 0; x < 64; x += 8) {
+      ctx.fillStyle = ((x / 8 + y / 8) % 2 === 0) ? '#1d1d1d' : '#0c0c0c';
+      ctx.fillRect(x, y, 8, 8);
+    }
+  }
+  ctx.globalAlpha = 0.10;
+  ctx.fillStyle = '#ffffff';
+  for (let i = -64; i < 64; i += 16) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 5, 0);
+    ctx.lineTo(i + 69, 64);
+    ctx.lineTo(i + 64, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+});
+carbonTex.wrapS = carbonTex.wrapT = THREE.RepeatWrapping;
+carbonTex.repeat.set(5, 5);
+
+/* Coca-Cola 涂装（白色手写体 + 红色飘带） */
+const cokeTex = canvasTexture(1024, 256, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'italic 900 132px "Brush Script MT", "Segoe Script", "Lucida Handwriting", cursive';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(255,255,255,0.35)';
+  ctx.shadowBlur = 10;
+  ctx.strokeText('Coca-Cola', w / 2, h / 2 - 16);
+  ctx.fillText('Coca-Cola', w / 2, h / 2 - 16);
+  ctx.shadowBlur = 0;
+  // 红色弧线飘带
+  ctx.strokeStyle = '#e4002b';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.28, h * 0.76);
+  ctx.bezierCurveTo(w * 0.42, h * 0.94, w * 0.62, h * 0.60, w * 0.74, h * 0.78);
+  ctx.stroke();
+});
+
+/* VELO 涂装（蓝底白字） */
+const veloTex = canvasTexture(512, 192, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#12b7ea');
+  g.addColorStop(1, '#0063c6');
+  roundedRect(ctx, 6, 6, w - 12, h - 12, 26);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 104px "Arial Black", Arial, sans-serif';
+  ctx.fillText('V E L O', w / 2, h / 2 + 4);
+});
+
+/* Hilton 涂装（衬线白字） */
+const hiltonTex = canvasTexture(512, 160, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '500 92px Georgia, "Times New Roman", serif';
+  ctx.fillText('Hilton', w / 2, h / 2 - 8);
+  ctx.fillRect(w * 0.30, h * 0.78, w * 0.40, 3);
+});
+
+/* McLaren 字标（白色斜体 + 橙色速度弧线） */
+const mclarenTex = canvasTexture(1024, 256, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = '#ff8000';
+  ctx.lineWidth = 12;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.30, h * 0.30);
+  ctx.quadraticCurveTo(w * 0.50, h * 0.08, w * 0.72, h * 0.24);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'italic 900 120px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText('McLaren', w / 2, h * 0.62);
+});
+
+/* 轮毂盖：金属圆盘 + 五个导流槽 + 橙色中央锁止螺母 */
+const wheelTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  const c = w / 2;
+  const disc = ctx.createRadialGradient(c, c * 0.82, 6, c, c, c);
+  disc.addColorStop(0, '#eef1f4');
+  disc.addColorStop(0.55, '#a9b2bc');
+  disc.addColorStop(1, '#4e555d');
+  ctx.fillStyle = disc;
+  ctx.beginPath();
+  ctx.arc(c, c, c, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(a);
+    ctx.fillStyle = 'rgba(18,20,24,0.86)';
+    ctx.beginPath();
+    ctx.ellipse(0, -c * 0.56, c * 0.12, c * 0.30, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = '#ff8000';
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#161616';
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.085, 0, Math.PI * 2);
+  ctx.fill();
+});
+
+/* 侧箱进气口：圆角矩形黑腔 + 橙色边缘（F1 侧箱典型开口造型） */
+const inletTex = canvasTexture(256, 224, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#0c0c0c');
+  g.addColorStop(0.5, '#000000');
+  g.addColorStop(1, '#161616');
+  roundedRect(ctx, 9, 9, w - 18, h - 18, 32);
+  ctx.fillStyle = g;
+  ctx.fill();
+
+  roundedRect(ctx, 9, 9, w - 18, h - 18, 32);
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#ff8000';
+  ctx.stroke();
+});
+
+/* 车底柔和接地阴影（移动端无实时阴影时依然有“落地感”） */
+const contactTex = canvasTexture(512, 512, (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  const g = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2);
+  g.addColorStop(0, 'rgba(0,0,0,0.82)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.38)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+});
+
+/* ================================================================
+ * 3. 材质库
+ * ================================================================ */
+const MAT = {
+  // 迈凯伦木瓜橙车漆：金属漆 + 清漆层，反射环境贴图
+  papaya: new THREE.MeshPhysicalMaterial({
+    color: 0xff7a00,
+    metalness: 0.45,
+    roughness: 0.33,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.9,
+  }),
+  // 深橙：尾翼等次强调部件
+  papayaDeep: new THREE.MeshPhysicalMaterial({
+    color: 0xff5a00,
+    metalness: 0.42,
+    roughness: 0.36,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.16,
+    envMapIntensity: 0.85,
+  }),
+  // 碳纤维：带编织纹理
+  carbon: new THREE.MeshPhysicalMaterial({
+    color: 0x222222,
+    map: carbonTex,
+    metalness: 0.6,
+    roughness: 0.4,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 1.1,
+  }),
+  // 哑光黑：进气口、轮胎附近
+  matte: new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.92, metalness: 0.08 }),
+  tire: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.96, metalness: 0.0 }),
+  sidewall: new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.85, metalness: 0.05 }),
+  rim: new THREE.MeshStandardMaterial({
+    map: wheelTex,
+    color: 0xffffff,
+    metalness: 0.95,
+    roughness: 0.3,
+    envMapIntensity: 1.5,
+  }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xb8c0c9, metalness: 1.0, roughness: 0.3, envMapIntensity: 1.6 }),
+  metalDark: new THREE.MeshStandardMaterial({ color: 0x3a3f45, metalness: 0.9, roughness: 0.5 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0x05070a, metalness: 0.85, roughness: 0.08, clearcoat: 1 }),
+  orange: new THREE.MeshStandardMaterial({ color: 0xff8000, roughness: 0.45, metalness: 0.2, envMapIntensity: 1.2 }),
+  intake: new THREE.MeshStandardMaterial({ color: 0x040404, roughness: 0.98 }),
+  light: new THREE.MeshStandardMaterial({ color: 0x2a0000, emissive: 0xff1a00, emissiveIntensity: 2.4, roughness: 0.4 }),
+};
+
+/** 创建透明涂装贴片（贴合车身的 Logo 平面） */
+function decalMesh(texture, width, height) {
+  const mat = new THREE.MeshStandardMaterial({
+    map: texture,
+    transparent: true,
+    alphaTest: 0.06,
+    roughness: 0.36,
+    metalness: 0.12,
+    envMapIntensity: 1.1,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+/* ================================================================
+ * 4. 几何构建工具
+ * ================================================================ */
+
+/**
+ * 车身“放样”生成器：把若干横截面沿 X 轴连接成平滑曲面
+ * sections: [{ x, y, w, h }]
+ *   x —— 截面在车身纵向的位置（+X 为车头）
+ *   y —— 截面中心高度
+ *   w —— 截面半宽（Z 方向）
+ *   h —— 截面半高（Y 方向）
+ * radial —— 每个截面的采样点数，越高越圆滑（性能相关）
+ * cap —— 是否封住车头/车尾
+ */
+function buildLoft(sections, radial, cap = true) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const n = sections.length;
+  const power = 2.6;        // 超椭圆指数：介于椭圆与方形之间，更像 F1 车身断面
+  const flat = 0.60;        // 断面上半/下半比例：底部压扁，贴合底板
+
+  for (let i = 0; i < n; i++) {
+    const s = sections[i];
+    for (let j = 0; j < radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      const cz = Math.cos(a);
+      const cy = Math.sin(a);
+      const e = 2 / power;
+      const sz = Math.sign(cz) * Math.pow(Math.abs(cz), e);
+      let sy = Math.sign(cy) * Math.pow(Math.abs(cy), e);
+      if (sy < 0) sy *= flat;
+      positions.push(s.x, s.y + sy * s.h, sz * s.w);
+      uvs.push(j / radial, i / (n - 1));
+    }
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    for (let j = 0; j < radial; j++) {
+      const j2 = (j + 1) % radial;
+      const a = i * radial + j;
+      const b = i * radial + j2;
+      const c = (i + 1) * radial + j;
+      const d = (i + 1) * radial + j2;
+      // 该顺序保证法线朝外
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  if (cap) {
+    // 车头封盖（+X 法线）
+    const frontCenter = positions.length / 3;
+    positions.push(sections[0].x, sections[0].y, 0);
+    uvs.push(0.5, 0.5);
+    for (let j = 0; j < radial; j++) {
+      indices.push(frontCenter, (j + 1) % radial, j);
+    }
+    // 车尾封盖（-X 法线）
+    const rearBase = (n - 1) * radial;
+    const rearCenter = positions.length / 3;
+    positions.push(sections[n - 1].x, sections[n - 1].y, 0);
+    uvs.push(0.5, 0.5);
+    for (let j = 0; j < radial; j++) {
+      indices.push(rearCenter, rearBase + j, rearBase + (j + 1) % radial);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** 快速添加 Box 网格 */
+function addBox(parent, w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(rx, ry, rz);
+  parent.add(mesh);
+  return mesh;
+}
+
+/** 两点之间的圆柱（悬挂拉杆、天线等） */
+function addRod(parent, ax, ay, az, bx, by, bz, radius, mat) {
+  const a = new THREE.Vector3(ax, ay, az);
+  const b = new THREE.Vector3(bx, by, bz);
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const geo = new THREE.CylinderGeometry(radius, radius, len, 8);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  parent.add(mesh);
+  return mesh;
+}
+
+/* ================================================================
+ * 5. 车轮（轮胎 + 轮毂盖 + 胎壁标识 + 刹车盘）
+ * ================================================================ */
+function buildWheel(radius, width, highDetail) {
+  const seg = highDetail ? 40 : 20;
+  const wheel = new THREE.Group();
+
+  // 轮胎本体：CylinderGeometry 绕 X 轴转 90°，使轴向与 Z 轴一致
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, seg, 1, false);
+  tireGeo.rotateX(Math.PI / 2);
+  const tire = new THREE.Mesh(tireGeo, MAT.tire);
+  tire.castShadow = true;
+  wheel.add(tire);
+
+  for (const side of [-1, 1]) {
+    const z = side * (width / 2 + 0.002);
+
+    // 胎壁
+    const wall = new THREE.Mesh(new THREE.RingGeometry(radius * 0.62, radius, seg), MAT.sidewall);
+    wall.position.z = z;
+    if (side < 0) wall.rotation.y = Math.PI;
+    wheel.add(wall);
+
+    // 橙色胎圈标识（呼应木瓜橙涂装）
+    const band = new THREE.Mesh(new THREE.RingGeometry(radius * 0.70, radius * 0.735, seg), MAT.orange);
+    band.position.z = z + side * 0.001;
+    if (side < 0) band.rotation.y = Math.PI;
+    wheel.add(band);
+
+    // 金属轮毂盖
+    const cover = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.62, seg), MAT.rim);
+    cover.position.z = side * (width / 2 + 0.005);
+    if (side < 0) cover.rotation.y = Math.PI;
+    wheel.add(cover);
+  }
+
+  // 刹车盘（内侧深灰金属）
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.40, radius * 0.40, width * 0.42, 20),
+    MAT.metalDark
+  );
+  disc.rotation.x = Math.PI / 2;
+  wheel.add(disc);
+
+  return wheel;
+}
+
+/* ================================================================
+ * 6. 迈凯伦 F1 赛车模型（程序化建模，木瓜橙 + 碳黑涂装）
+ *    所有尺寸单位为米：车长约 5.7，车宽约 2.0，轮径约 0.73
+ * ================================================================ */
+function buildCar(quality) {
+  const high = quality !== 'low';
+  const radial = quality === 'high' ? 28 : (quality === 'medium' ? 20 : 12);
+  const car = new THREE.Group();
+
+  /* ---------- 6.1 车身主体（鼻锥 → 座舱 → 引擎盖收尾） ---------- */
+  const bodySections = [
+    { x: 2.80, y: 0.30, w: 0.09, h: 0.065 },
+    { x: 2.60, y: 0.32, w: 0.13, h: 0.085 },
+    { x: 2.30, y: 0.34, w: 0.17, h: 0.115 },
+    { x: 2.00, y: 0.37, w: 0.21, h: 0.145 },
+    { x: 1.70, y: 0.40, w: 0.25, h: 0.175 },
+    { x: 1.40, y: 0.43, w: 0.28, h: 0.205 },
+    { x: 1.10, y: 0.47, w: 0.31, h: 0.235 },
+    { x: 0.80, y: 0.51, w: 0.33, h: 0.265 },
+    { x: 0.50, y: 0.55, w: 0.345, h: 0.29 },
+    { x: 0.20, y: 0.56, w: 0.34, h: 0.285 },
+    { x: -0.15, y: 0.57, w: 0.31, h: 0.27 },
+    { x: -0.50, y: 0.575, w: 0.27, h: 0.245 },
+    { x: -0.90, y: 0.58, w: 0.225, h: 0.215 },
+    { x: -1.30, y: 0.585, w: 0.175, h: 0.175 },
+    { x: -1.70, y: 0.59, w: 0.12, h: 0.13 },
+    { x: -2.00, y: 0.60, w: 0.075, h: 0.09 },
+  ];
+  const body = new THREE.Mesh(buildLoft(bodySections, radial), MAT.papaya);
+  body.castShadow = true;
+  car.add(body);
+
+  /* ---------- 6.2 底板 / 扩散器 / 尾部结构 ---------- */
+  addBox(car, 3.62, 0.045, 1.46, MAT.carbon, 0.08, 0.085, 0);            // 主底板
+  addBox(car, 3.90, 0.20, 1.02, MAT.matte, 0.00, 0.215, 0);              // 底板中央黑色导流槽
+  addBox(car, 2.40, 0.085, 0.022, MAT.carbon, 0.45, 0.135, 0.74);        // 右侧底板边缘翼片
+  addBox(car, 2.40, 0.085, 0.022, MAT.carbon, 0.45, 0.135, -0.74);       // 左侧底板边缘翼片
+  addBox(car, 0.62, 0.24, 1.24, MAT.carbon, -2.18, 0.145, 0);            // 扩散器主体
+  for (let i = -2; i <= 2; i++) {
+    addBox(car, 0.56, 0.18, 0.012, MAT.matte, -2.18, 0.145, i * 0.22);   // 扩散器导流片
+  }
+  addBox(car, 0.46, 0.17, 0.30, MAT.carbon, -2.10, 0.50, 0);             // 后防撞结构
+  addBox(car, 0.05, 0.05, 0.26, MAT.light, -2.03, 0.70, 0);              // 雨灯（红色发光）
+
+  // 排气
+  const exhaust = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.05, 0.16, 16, 1, true),
+    MAT.metalDark
+  );
+  exhaust.rotation.z = Math.PI / 2;
+  exhaust.position.set(-2.05, 0.78, 0);
+  car.add(exhaust);
+
+  /* ---------- 6.3 左右侧箱（Sidepod）：进气口 + 收窄尾部 ---------- */
+  for (const side of [-1, 1]) {
+    const podSections = [
+      { x: 0.78, y: 0.395, w: 0.185, h: 0.185 },
+      { x: 0.42, y: 0.375, w: 0.245, h: 0.235 },
+      { x: 0.02, y: 0.360, w: 0.260, h: 0.240 },
+      { x: -0.45, y: 0.345, w: 0.245, h: 0.220 },
+      { x: -0.95, y: 0.330, w: 0.190, h: 0.175 },
+      { x: -1.40, y: 0.320, w: 0.115, h: 0.115 },
+      { x: -1.68, y: 0.315, w: 0.060, h: 0.070 },
+    ].map((s) => ({ ...s, y: s.y + 0.02 }));
+
+    const pod = new THREE.Mesh(buildLoft(podSections, radial), MAT.papaya);
+    pod.position.z = side * 0.475;
+    pod.castShadow = true;
+    car.add(pod);
+
+    // 侧箱前部进气口（圆角矩形黑腔 + 橙色边缘，比圆形进气口更接近现代 F1）
+    const inletMat = new THREE.MeshStandardMaterial({
+      map: inletTex,
+      transparent: true,
+      alphaTest: 0.04,
+      roughness: 0.85,
+      metalness: 0.15,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const inlet = new THREE.Mesh(new THREE.PlaneGeometry(0.335, 0.295), inletMat);
+    inlet.rotation.y = Math.PI / 2;
+    inlet.position.set(0.795, 0.415, side * 0.475);
+    car.add(inlet);
+
+    // 侧箱下方的黑色下切（把侧箱与底板连成一体，形成现代 F1 的深色“腰线”）
+    addBox(car, 1.62, 0.24, 0.34, MAT.matte, -0.32, 0.205, side * 0.505);
+    addBox(car, 1.48, 0.035, 0.40, MAT.carbon, -0.30, 0.315, side * 0.52);
+
+    // 涂装：Coca-Cola（贴在侧箱外侧）
+    const coke = decalMesh(cokeTex, 0.72, 0.18);
+    coke.position.set(-0.18, 0.435, side * 0.745);
+    if (side < 0) coke.rotation.y = Math.PI;
+    car.add(coke);
+
+    // 涂装：Coca-Cola（侧箱顶部，保证 3/4 视角下也清晰可见）
+    const cokeTop = decalMesh(cokeTex, 0.54, 0.135);
+    cokeTop.rotation.x = -Math.PI / 2;
+    cokeTop.position.set(-0.10, 0.612, side * 0.472);
+    car.add(cokeTop);
+
+    // 涂装：Hilton（贴在引擎盖侧后方）
+    const hilton = decalMesh(hiltonTex, 0.25, 0.078);
+    hilton.position.set(-0.62, 0.705, side * 0.238);
+    if (side < 0) hilton.rotation.y = Math.PI;
+    car.add(hilton);
+  }
+
+  /* ---------- 6.4 座舱、Halo、后视镜、车手头盔 ---------- */
+  // 座舱开口（压扁的黑色球体，形成凹陷视觉）
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), MAT.glass);
+  cockpit.scale.set(0.34, 0.10, 0.205);
+  cockpit.position.set(0.34, 0.845, 0);
+  car.add(cockpit);
+
+  // 座舱环形包边（碳纤维圆环，让开口边缘更挺括）
+  const cockpitRing = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.026, 10, 44), MAT.carbon);
+  cockpitRing.rotation.x = -Math.PI / 2;
+  cockpitRing.scale.set(1, 0.66, 1);          // 局部 Y 轴压扁 → 世界 Z 方向呈椭圆
+  cockpitRing.position.set(0.34, 0.862, 0);
+  car.add(cockpitRing);
+
+  // 头盔（木瓜橙 + 深色面罩）
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.125, 26, 20), MAT.papayaDeep);
+  helmet.position.set(0.33, 0.905, 0);
+  car.add(helmet);
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.101, 22, 16), MAT.glass);
+  visor.scale.set(1, 0.70, 0.90);
+  visor.position.set(0.405, 0.905, 0);
+  car.add(visor);
+
+  // Halo 保护环：Catmull-Rom 曲线 + 管状几何
+  const haloPoints = [
+    new THREE.Vector3(0.82, 0.845, 0),
+    new THREE.Vector3(0.68, 1.00, 0.15),
+    new THREE.Vector3(0.46, 1.065, 0.255),
+    new THREE.Vector3(0.18, 1.00, 0.30),
+    new THREE.Vector3(0.03, 0.875, 0.255),
+    new THREE.Vector3(-0.02, 0.86, 0),
+    new THREE.Vector3(0.03, 0.875, -0.255),
+    new THREE.Vector3(0.18, 1.00, -0.30),
+    new THREE.Vector3(0.46, 1.065, -0.255),
+    new THREE.Vector3(0.68, 1.00, -0.15),
+    new THREE.Vector3(0.82, 0.845, 0),
+  ];
+  const haloCurve = new THREE.CatmullRomCurve3(haloPoints, true, 'catmullrom', 0.35);
+  const halo = new THREE.Mesh(new THREE.TubeGeometry(haloCurve, high ? 96 : 40, 0.032, 8, true), MAT.carbon);
+  halo.castShadow = true;
+  car.add(halo);
+
+  // 后视镜（左右各一 + 支杆）
+  for (const side of [-1, 1]) {
+    addBox(car, 0.095, 0.052, 0.028, MAT.carbon, 0.60, 0.845, side * 0.395);
+    addBox(car, 0.022, 0.022, 0.075, MAT.matte, 0.60, 0.815, side * 0.355);
+  }
+
+  /* ---------- 6.5 进气口 / 引擎盖鲨鱼鳍 ---------- */
+  const airboxSections = [
+    { x: 0.02, y: 0.88, w: 0.145, h: 0.145 },
+    { x: -0.20, y: 0.92, w: 0.135, h: 0.135 },
+    { x: -0.45, y: 0.865, w: 0.100, h: 0.105 },
+    { x: -0.85, y: 0.79, w: 0.062, h: 0.075 },
+    { x: -1.35, y: 0.715, w: 0.032, h: 0.05 },
+  ];
+  const airbox = new THREE.Mesh(buildLoft(airboxSections, radial), MAT.papaya);
+  airbox.castShadow = true;
+  car.add(airbox);
+
+  // 进气口正面（黑色）
+  const airIntake = new THREE.Mesh(new THREE.CircleGeometry(0.115, 22), MAT.intake);
+  airIntake.scale.set(1, 1.1, 1);
+  airIntake.rotation.y = Math.PI / 2;
+  airIntake.position.set(0.035, 0.885, 0);
+  car.add(airIntake);
+
+  // 鲨鱼鳍（加厚并下沉，嵌入引擎盖，避免看起来像悬空平板）
+  addBox(car, 1.18, 0.105, 0.034, MAT.papaya, -1.02, 0.772, 0, 0, 0, 0.05);
+
+  // 涂装：McLaren 字标（鲨鱼鳍两侧）
+  for (const side of [-1, 1]) {
+    const brand = decalMesh(mclarenTex, 0.50, 0.10);
+    brand.position.set(-1.02, 0.80, side * 0.0115);
+    if (side < 0) brand.rotation.y = Math.PI;
+    car.add(brand);
+  }
+
+  // 车顶 T-Cam 摄像机
+  addBox(car, 0.10, 0.045, 0.12, MAT.matte, -0.02, 1.055, 0);
+  addBox(car, 0.035, 0.035, 0.20, MAT.carbon, -0.02, 1.075, 0);
+
+  /* ---------- 6.6 前翼（三层翼片 + 端板 + 立柱） ---------- */
+  addBox(car, 0.36, 0.028, 1.96, MAT.papaya, 2.58, 0.105, 0, 0, 0, 0.05);
+  addBox(car, 0.30, 0.024, 1.80, MAT.carbon, 2.44, 0.175, 0, 0, 0, 0.20);
+  addBox(car, 0.20, 0.020, 1.64, MAT.papayaDeep, 2.32, 0.245, 0, 0, 0, 0.30);
+
+  for (const side of [-1, 1]) {
+    // 端板（碳纤维）+ 顶部橙色饰条，避免出现“悬浮色块”
+    addBox(car, 0.46, 0.30, 0.018, MAT.carbon, 2.50, 0.20, side * 0.965, 0, 0, -0.06);
+    addBox(car, 0.44, 0.020, 0.022, MAT.papaya, 2.50, 0.348, side * 0.965, 0, 0, -0.06);
+
+    // 端板内侧导流小翼片
+    addBox(car, 0.20, 0.075, 0.016, MAT.carbon, 2.42, 0.235, side * 0.90);
+    addBox(car, 0.16, 0.060, 0.014, MAT.carbon, 2.36, 0.315, side * 0.83);
+
+    // 前翼与鼻锥连接的立柱
+    addBox(car, 0.10, 0.20, 0.026, MAT.carbon, 2.72, 0.22, side * 0.115);
+  }
+
+  /* ---------- 6.7 尾翼（主翼 + DRS 襟翼 + 端板 + 立柱 + 梁翼） ---------- */
+  const rearWing = new THREE.Group();
+  rearWing.position.set(-2.36, 1.07, 0);
+  rearWing.rotation.z = -0.16;
+  car.add(rearWing);
+
+  addBox(rearWing, 0.36, 0.034, 1.06, MAT.papaya, 0, 0, 0);              // 主翼面
+  addBox(rearWing, 0.21, 0.028, 1.02, MAT.carbon, 0.11, 0.15, 0, 0, 0, 0.35); // DRS 襟翼
+
+  // 尾翼顶部 McLaren 字标
+  const wingBrand = decalMesh(mclarenTex, 0.46, 0.105);
+  wingBrand.rotation.x = -Math.PI / 2;
+  wingBrand.position.set(-0.02, 0.019, 0);
+  rearWing.add(wingBrand);
+
+  for (const side of [-1, 1]) {
+    addBox(car, 0.48, 0.40, 0.018, MAT.carbon, -2.36, 1.095, side * 0.535);
+    // 端板外侧 VELO 涂装
+    const velo = decalMesh(veloTex, 0.30, 0.112);
+    velo.position.set(-2.34, 1.10, side * 0.546);
+    if (side < 0) velo.rotation.y = Math.PI;
+    car.add(velo);
+  }
+
+  // 尾翼立柱（天鹅颈）
+  addBox(car, 0.055, 0.50, 0.05, MAT.carbon, -2.30, 0.86, 0.10, 0, 0, 0.08);
+  addBox(car, 0.055, 0.50, 0.05, MAT.carbon, -2.30, 0.86, -0.10, 0, 0, 0.08);
+  // 梁翼
+  addBox(car, 0.22, 0.024, 0.92, MAT.carbon, -2.46, 0.60, 0, 0, 0, -0.14);
+
+  /* ---------- 6.8 车轮 + 悬挂 ---------- */
+  const wheelSetup = [
+    { x: 1.66, z: 0.80, radius: 0.355, width: 0.30 },   // 前轮（略窄）
+    { x: -1.70, z: 0.82, radius: 0.368, width: 0.38 },  // 后轮（更宽）
+  ];
+
+  for (const spec of wheelSetup) {
+    for (const side of [-1, 1]) {
+      const wheel = buildWheel(spec.radius, spec.width, high);
+      wheel.position.set(spec.x, spec.radius, side * spec.z);
+      car.add(wheel);
+    }
+  }
+
+  // 悬挂拉杆（仅在非低模时出现，保证 LOD 有实际差别）
+  if (high) {
+    for (const side of [-1, 1]) {
+      // 前悬挂
+      addRod(car, 1.86, 0.30, side * 0.32, 1.66, 0.32, side * 0.66, 0.017, MAT.metal);
+      addRod(car, 1.88, 0.52, side * 0.30, 1.66, 0.50, side * 0.66, 0.017, MAT.metal);
+      addRod(car, 1.90, 0.20, side * 0.26, 1.66, 0.30, side * 0.62, 0.014, MAT.metalDark);
+      // 后悬挂
+      addRod(car, -1.62, 0.30, side * 0.30, -1.70, 0.32, side * 0.66, 0.018, MAT.metal);
+      addRod(car, -1.58, 0.54, side * 0.28, -1.70, 0.52, side * 0.66, 0.018, MAT.metal);
+      addRod(car, -1.56, 0.22, side * 0.24, -1.70, 0.32, side * 0.62, 0.015, MAT.metalDark);
+    }
+  }
+
+  /* ---------- 6.9 鼻锥顶部的 VELO 标识 ---------- */
+  const noseVelo = decalMesh(veloTex, 0.30, 0.112);
+  noseVelo.rotation.x = -Math.PI / 2;
+  noseVelo.position.set(2.18, 0.492, 0);
+  car.add(noseVelo);
+
+  /* ---------- 6.10 统一开启投影（仅高质量档） ---------- */
+  if (high) {
+    car.traverse((obj) => {
+      if (obj.isMesh && obj.material !== MAT.glass) obj.castShadow = true;
+    });
+  }
+
+  return car;
+}
+
+/* ================================================================
+ * 7. 车辆根节点 + LOD（细节层次）
+ *    近距离用高模，拉远后自动切换到低模，避免移动端过绘
+ * ================================================================ */
+const carRoot = new THREE.Group();
+scene.add(carRoot);
+
+const initialQuality = IS_MOBILE ? 'medium' : 'high';
+const lod = new THREE.LOD();
+lod.addLevel(buildCar(initialQuality), 0);
+lod.addLevel(buildCar('low'), 13);
+carRoot.add(lod);
+
+/* 车底接地阴影（不参与实时阴影，移动端也保留） */
+const contactShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(6.4, 3.0),
+  new THREE.MeshBasicMaterial({
+    map: contactTex,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+  })
+);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.y = 0.004;
+contactShadow.renderOrder = -1;
+scene.add(contactShadow);
+
+/* 实时阴影接收面：只接收阴影，不显示自身颜色，保持纯深色背景 */
+const shadowPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(26, 26),
+  new THREE.ShadowMaterial({ opacity: 0.34 })
+);
+shadowPlane.rotation.x = -Math.PI / 2;
+shadowPlane.position.y = 0.002;
+shadowPlane.receiveShadow = true;
+scene.add(shadowPlane);
+
+/* ================================================================
+ * 8. 相机取景：让赛车约占视口宽度的 70%
+ * ================================================================ */
+const CAR_HALF_SPAN = 2.95;   // 绕 Y 旋转时车身的最大投影半宽（米）
+
+/** 根据当前视口宽高比计算“车辆占 70% 宽度”所需的相机距离 */
+function computeBaseDistance() {
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  // 竖屏时适度放大占比，避免赛车被“推得太远”而过于细小
+  const fraction = camera.aspect > 1.15 ? 0.70 : 0.90;
+  return CAR_HALF_SPAN / fraction / Math.tan(hFov / 2);
+}
+
+let baseDistance = computeBaseDistance();
+
+/* 初始机位：右前 3/4 视角，最能同时展示车头、侧箱与尾翼 */
+camera.position
+  .copy(TARGET)
+  .addScaledVector(new THREE.Vector3(0.62, 0.36, 0.70).normalize(), baseDistance);
+camera.lookAt(TARGET);
+
+/* ================================================================
+ * 9. OrbitControls 交互控制
+ * ================================================================ */
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(TARGET);
+controls.enableDamping = true;          // 阻尼惯性，拖拽更顺滑
+controls.dampingFactor = 0.06;          // 阻尼系数：越小越“重”
+controls.rotateSpeed = 0.65;            // 旋转灵敏度
+controls.zoomSpeed = 0.8;               // 滚轮缩放灵敏度
+controls.panSpeed = 0.55;               // 右键平移灵敏度
+controls.screenSpacePanning = true;     // 平移跟随屏幕方向
+controls.minDistance = baseDistance * 0.55;   // 最近距离：约车头特写
+controls.maxDistance = baseDistance * 1.55;   // 最远距离：完整车身
+controls.minPolarAngle = 0.18;          // 最低俯仰角限制，避免看到车底穿模
+controls.maxPolarAngle = Math.PI * 0.495;     // 最高角度限制，不允许钻到地面以下
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.ROTATE,             // 左键 360° 旋转
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.PAN,               // 右键平移
+};
+controls.touches = {
+  ONE: THREE.TOUCH.ROTATE,              // 单指旋转
+  TWO: THREE.TOUCH.DOLLY_PAN,           // 双指缩放 + 平移
+};
+controls.update();
+
+/* ----------------------------------------------------------------
+ * 9.1 自动旋转：速度驱动，交互时暂停，结束 3 秒后恢复
+ * ---------------------------------------------------------------- */
+let paused = false;
+let idleTimer = 0;
+
+function onInteractionStart() {
+  paused = true;
+  window.clearTimeout(idleTimer);
+}
+
+function scheduleResume() {
+  window.clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(() => { paused = false; }, 3000);   // 交互结束 3s 恢复
+}
+
+controls.addEventListener('start', onInteractionStart);
+controls.addEventListener('end', scheduleResume);
+renderer.domElement.addEventListener('wheel', scheduleResume, { passive: true });
+
+/* ================================================================
+ * 10. 速度系统 + 旋转联动
+ * ================================================================ */
+/* 速度关键帧（秒 / km/h）：加速 → 极速 → 收油 → 再加速，形成循环 */
+const SPEED_KEYS = [
+  { t: 0.0, v: 38 },
+  { t: 2.2, v: 104 },
+  { t: 4.6, v: 226 },
+  { t: 6.6, v: 318 },
+  { t: 8.4, v: 350 },
+  { t: 11.2, v: 350 },
+  { t: 14.2, v: 238 },
+  { t: 17.4, v: 132 },
+  { t: 20.4, v: 46 },
+  { t: 22.6, v: 38 },
+];
+const SPEED_CYCLE = SPEED_KEYS[SPEED_KEYS.length - 1].t;
+
+let speedTime = 0;        // 速度动画累计时间
+let jump = 0;             // 随机跳变量，制造仪表“抖数”感
+let jumpTimer = 0.4;      // 下一次跳变的倒计时
+let shownSpeed = 0;       // 当前展示速度
+let lastBlur = -1;        // 上一次模糊值，避免每帧重写样式
+
+/** 两关键帧之间用 smoothstep 缓动，速度变化不会生硬 */
+function sampleSpeed(t) {
+  for (let i = 0; i < SPEED_KEYS.length - 1; i++) {
+    const a = SPEED_KEYS[i];
+    const b = SPEED_KEYS[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const k = (t - a.t) / (b.t - a.t);
+      const eased = k * k * (3 - 2 * k);
+      return THREE.MathUtils.lerp(a.v, b.v, eased);
+    }
+  }
+  return SPEED_KEYS[SPEED_KEYS.length - 1].v;
+}
+
+/**
+ * 每帧更新速度显示：
+ * 1) 关键帧插值得到基础速度（0–350）
+ * 2) 叠加随机跳变（模拟真实车载数据跳动）
+ * 3) 用 filter: blur 实现数字跳变时的模糊拖影
+ * 4) 返回归一化速度，供旋转速度使用
+ */
+function updateSpeed(dt) {
+  speedTime = (speedTime + dt) % SPEED_CYCLE;
+
+  const base = sampleSpeed(speedTime);
+
+  // 随机跳变：每 0.7–1.6 秒产生一次 ±16km/h 的偏移，并指数衰减
+  jumpTimer -= dt;
+  if (jumpTimer <= 0) {
+    jump = (Math.random() * 2 - 1) * 16;
+    jumpTimer = 0.7 + Math.random() * 0.9;
+  }
+  jump *= Math.exp(-dt * 7.5);
+
+  const value = THREE.MathUtils.clamp(base + jump, 0, 350);
+  const text = String(Math.round(value));
+
+  if (speedEl.textContent !== text) speedEl.textContent = text;
+
+  // 模糊强度与每帧速度变化量成正比（0–2.6px），越小越细腻
+  const blur = Math.min(2.6, Math.abs(value - shownSpeed) * 1.1);
+  if (Math.abs(blur - lastBlur) > 0.04) {
+    speedEl.style.filter = `blur(${blur.toFixed(2)}px) drop-shadow(0 0 26px rgba(255,110,0,0.45))`;
+    speedEl.style.transform = `scale(${(1 + blur * 0.006).toFixed(4)})`;
+    lastBlur = blur;
+  }
+
+  shownSpeed = value;
+  return THREE.MathUtils.clamp(base / 350, 0, 1);
+}
+
+/* 旋转角速度（rad/s）：与速度线性联动，并做指数平滑 */
+const spin = { current: 0.24, target: 0.24, norm: 0 };
+
+function updateSpin(dt) {
+  // 速度 38km/h ≈ 0.18rad/s；350km/h ≈ 1.0rad/s（保证高速时依然优雅，不至于晃眼）
+  spin.target = paused ? 0 : THREE.MathUtils.lerp(0.18, 1.0, spin.norm);
+  spin.current += (spin.target - spin.current) * (1 - Math.exp(-dt * 5.0));
+  carRoot.rotation.y += spin.current * dt;
+}
+
+/* ================================================================
+ * 11. 外部 GLTF / GLB 模型加载（可选）
+ * ================================================================ */
+function tryLoadExternalModel() {
+  if (!MODEL_URLS.length) return;
+
+  const loader = new GLTFLoader();
+  let index = 0;
+
+  const loadNext = () => {
+    if (index >= MODEL_URLS.length) {
+      showToast('在线模型加载失败，已启用内置迈凯伦 F1 赛车模型');
+      return;
+    }
+    const url = MODEL_URLS[index++];
+    loader.load(url, onLoaded, undefined, () => {
+      showToast('主模型源不可用，正在尝试备用 CDN…');
+      loadNext();
+    });
+  };
+
+  const onLoaded = (gltf) => {
+    const model = gltf.scene;
+
+    // 统一尺寸：最长边（车长）归一化到 5.7 米
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const longest = Math.max(size.x, size.z) || 1;
+    const scale = CAR_LENGTH / longest;
+    model.scale.setScalar(scale);
+
+    // 水平居中 + 底部贴地
+    const box2 = new THREE.Box3().setFromObject(model);
+    const center = box2.getCenter(new THREE.Vector3());
+    model.position.x -= center.x;
+    model.position.z -= center.z;
+    model.position.y -= box2.min.y;
+
+    model.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = false;
+        if (obj.material) {
+          obj.material.envMapIntensity = 1.2;
+          if (obj.material.map) obj.material.map.anisotropy = maxAniso;
+        }
+      }
+    });
+
+    carRoot.remove(lod);
+    carRoot.add(model);
+  };
+
+  loadNext();
+}
+
+/* ================================================================
+ * 12. 自适应尺寸
+ * ================================================================ */
+let lastAspect = camera.aspect;
+
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const aspect = w / h;
+
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
+  renderer.setSize(w, h, false);
+
+  // 仅在宽高比发生明显变化（如横竖屏切换）时重新取景，避免移动端地址栏抖动导致镜头跳变
+  if (Math.abs(aspect - lastAspect) / lastAspect > 0.12) {
+    lastAspect = aspect;
+    baseDistance = computeBaseDistance();
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    camera.position.copy(controls.target).addScaledVector(dir, baseDistance);
+    controls.minDistance = baseDistance * 0.55;
+    controls.maxDistance = baseDistance * 1.55;
+    controls.update();
+  }
+}
+
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => window.setTimeout(resize, 220));
+
+/* ================================================================
+ * 13. 渲染主循环
+ * ================================================================ */
+const clock = new THREE.Clock();
+let ready = false;
+
+function markReady() {
+  if (ready) return;
+  ready = true;
+  window.__mclarenReady = true;
+  loaderEl.classList.add('is-hidden');
+  window.setTimeout(() => loaderEl.remove(), 900);
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+
+  // 限制单帧最大步长，标签页切回来时不会出现瞬间跳变
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  spin.norm = updateSpeed(dt);
+  updateSpin(dt);
+
+  lod.update(camera);        // 依据相机距离切换 LOD 细节层
+  controls.update();         // 阻尼需要逐帧更新
+  renderer.render(scene, camera);
+
+  markReady();
+}
+
+/* 启动 */
+resize();
+tick();
+tryLoadExternalModel();
+</script>
+</body>
+</html>
