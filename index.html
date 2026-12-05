@@ -102,11 +102,11 @@
     font-variant-numeric: tabular-nums;            /* 等宽数字 */
     font-feature-settings: "tnum" 1;
     text-align: center;
-    background: linear-gradient(180deg, #fff2da 0%, #ffc46b 26%, #ff8000 62%, #ff3d00 100%);
+    background: linear-gradient(180deg, #f6ecff 0%, #d8b4fe 26%, #a855f7 62%, #7c3aed 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    filter: drop-shadow(0 0 26px rgba(255, 110, 0, 0.45));
+    filter: drop-shadow(0 0 26px rgba(152, 78, 255, 0.5));
     transform-origin: 50% 60%;
     will-change: filter, transform;
   }
@@ -186,7 +186,7 @@
   .toast {
     position: fixed;
     left: 50%;
-    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     z-index: 20;
     transform: translate(-50%, 14px);
     padding: 11px 20px;
@@ -210,6 +210,51 @@
   }
 
   /* ============================================================
+   * 启动按钮：底部居中，点击进入第三视角并开始加速
+   * ============================================================ */
+  .launch {
+    position: fixed;
+    left: 50%;
+    bottom: calc(38px + env(safe-area-inset-bottom, 0px));
+    z-index: 8;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 132px;
+    padding: 13px 34px;
+    border: 1px solid rgba(168, 85, 247, 0.4);
+    border-radius: 999px;
+    background: rgba(13, 9, 22, 0.62);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: #c9a2ff;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.32em;
+    text-indent: 0.32em;                          /* 抵消末字字间距 */
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease,
+                opacity 0.35s ease, transform 0.35s ease;
+    will-change: transform, opacity;
+  }
+
+  .launch:hover {
+    border-color: rgba(168, 85, 247, 0.85);
+    color: #e9d5ff;
+    box-shadow: 0 0 38px rgba(140, 70, 255, 0.25);
+  }
+
+  .launch:active { transform: translateX(-50%) scale(0.97); }
+
+  .launch.is-hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* ============================================================
    * 移动端适配：缩小标题与速度字号，保证不遮挡赛车主体
    * ============================================================ */
   @media (max-width: 820px) {
@@ -228,6 +273,19 @@
 
     .speed__value { font-size: clamp(48px, 13vw, 76px); }
     .speed__unit  { margin-top: 2px; font-size: 9px; }
+
+    /* 移动端：按钮放右下角，避开左下角的大标题 */
+    .launch {
+      left: auto;
+      right: 18px;
+      bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+      transform: none;
+      min-width: 104px;
+      padding: 11px 24px;
+      font-size: 12px;
+    }
+
+    .launch:active { transform: scale(0.97); }
   }
 
   /* 横屏手机：高度很小，标题与面板进一步压缩 */
@@ -268,6 +326,9 @@
     <div class="speed__unit">km/h</div>
   </aside>
 
+  <!-- 启动按钮：点击后镜头切到第三视角，赛车开始加速 -->
+  <button class="launch" id="launchBtn" type="button" aria-label="启动赛车">启动</button>
+
   <!-- 加载遮罩 -->
   <div class="loader" id="loader">
     <div class="loader__brand">McLaren</div>
@@ -300,6 +361,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 /* ================================================================
  * 0. 全局配置与工具
@@ -312,18 +374,19 @@ const IS_MOBILE = window.innerWidth < 820 || IS_TOUCH;
 /**
  * 外部 GLB 模型地址（可选增强）
  * ------------------------------------------------------------
- * CGTrader 的迈凯伦模型需要登录后下载，官方页面不提供可直接热链的 GLB，
- * 因此默认使用下方「内置程序化迈凯伦模型」保证 100% 可运行。
- * 拿到模型文件后，把 glb 放到本文件同目录并取消下一行注释即可自动优先加载；
- * 也可以填入任意你自己托管的 CDN 直链（必须允许跨域）。
+ * 由 Blender 导出并经过 Draco 压缩的迈凯伦模型，放在 models/ 目录下。
+ * 加载失败时自动回退到下方「内置程序化迈凯伦模型」。
  */
 const MODEL_URLS = [
-  // './mclaren-f1.glb',
-  // 'https://your-cdn.example.com/mclaren-f1.glb',
+  './models/mclaren.glb',
+  // 'https://your-cdn.example.com/mclaren.glb',
 ];
 
 /** 车长归一化目标（单位：米），用于外部模型缩放 */
-const CAR_LENGTH = 5.7;
+const CAR_LENGTH = 4.6;
+
+/** Draco 解码器地址：与 Three.js 版本保持一致 */
+const DRACO_DECODER_PATH = 'https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/libs/draco/gltf/';
 
 /** 相机注视点（车身视觉中心，略高于地面） */
 const TARGET = new THREE.Vector3(0, 0.52, 0);
@@ -422,11 +485,11 @@ function buildEnvironmentTexture() {
   ctx.fillStyle = strip;
   ctx.fillRect(690, 40, 140, 300);
 
-  // 橙色反光带（呼应迈凯伦涂装）
+  // 暖白反光带（压低饱和度，避免车漆出现紫粉色高光）
   const orange = ctx.createLinearGradient(0, 300, 1024, 360);
-  orange.addColorStop(0, 'rgba(255,110,0,0)');
-  orange.addColorStop(0.45, 'rgba(255,110,0,0.42)');
-  orange.addColorStop(1, 'rgba(255,60,0,0)');
+  orange.addColorStop(0, 'rgba(255,190,150,0)');
+  orange.addColorStop(0.45, 'rgba(255,190,150,0.14)');
+  orange.addColorStop(1, 'rgba(255,170,130,0)');
   ctx.fillStyle = orange;
   ctx.fillRect(0, 290, 1024, 80);
 
@@ -461,12 +524,13 @@ keyLight.shadow.normalBias = 0.02;
 keyLight.shadow.radius = 3;
 scene.add(keyLight);
 
-const rimLight = new THREE.DirectionalLight(0xff7418, 1.7);
-rimLight.position.set(-7.5, 4.2, -6.5);             // 左后橙色轮廓光，让车身边缘“亮起来”
+/* 轮廓光改为暖白、补光改为中性白：橙 + 蓝叠加会在黑漆上产生紫粉色耀斑 */
+const rimLight = new THREE.DirectionalLight(0xffe3c8, 1.15);
+rimLight.position.set(-7.5, 4.2, -6.5);             // 左后轮廓光，让车身边缘“亮起来”
 scene.add(rimLight);
 
-const fillLight = new THREE.DirectionalLight(0x4b74ff, 0.65);
-fillLight.position.set(-4, 2.5, 8);                 // 左前冷色补光，避免暗部死黑
+const fillLight = new THREE.DirectionalLight(0xe9f0ff, 0.5);
+fillLight.position.set(-4, 2.5, 8);                 // 左前中性补光，避免暗部死黑
 scene.add(fillLight);
 
 /* ================================================================
@@ -1167,6 +1231,7 @@ const initialQuality = IS_MOBILE ? 'medium' : 'high';
 const lod = new THREE.LOD();
 lod.addLevel(buildCar(initialQuality), 0);
 lod.addLevel(buildCar('low'), 13);
+lod.visible = false;      // 默认隐藏内置车，外部 GLB 就绪前绝不显示，避免 F1 赛车闪现
 carRoot.add(lod);
 
 /* 车底接地阴影（不参与实时阴影，移动端也保留） */
@@ -1193,6 +1258,94 @@ shadowPlane.rotation.x = -Math.PI / 2;
 shadowPlane.position.y = 0.002;
 shadowPlane.receiveShadow = true;
 scene.add(shadowPlane);
+
+/* ----------------------------------------------------------------
+ * 未来感隧道：地面灯带 + 侧壁灯条 + 顶部横梁
+ * 用 InstancedMesh 合批（3 个 draw call），整体沿 X 轴循环后退
+ * ---------------------------------------------------------------- */
+const TUNNEL_SPACING = 8;      // 每段隧道间距（米）
+const TUNNEL_SEGMENTS = 36;    // 段数，覆盖前方约 288 米
+
+const tunnelGroup = new THREE.Group();
+scene.add(tunnelGroup);
+
+const tunnelOrange = new THREE.MeshBasicMaterial({
+  color: 0x8a2bff,                 // 紫色霓虹主色
+  transparent: true,
+  opacity: 0,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const tunnelWhite = new THREE.MeshBasicMaterial({
+  color: 0xd9b6ff,                 // 偏白的淡紫，用于顶部横梁
+  transparent: true,
+  opacity: 0,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+
+const tunnelMatrix = new THREE.Matrix4();
+
+function addTunnelInstances(geo, mat, count) {
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  mesh.frustumCulled = false;      // 隧道很长，避免整组被误剔除
+  tunnelGroup.add(mesh);
+  return mesh;
+}
+
+/* 地面两侧的短灯带（36 段 × 2 侧） */
+const floorLights = addTunnelInstances(new THREE.BoxGeometry(2.6, 0.02, 0.075), tunnelOrange, TUNNEL_SEGMENTS * 2);
+let inst = 0;
+for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+  const x = (i - 3) * TUNNEL_SPACING;   // 向车后多铺 3 段，避免近处出现空白
+  tunnelMatrix.makeTranslation(x, 0.02, -3.9);
+  floorLights.setMatrixAt(inst++, tunnelMatrix);
+  tunnelMatrix.makeTranslation(x, 0.02, 3.9);
+  floorLights.setMatrixAt(inst++, tunnelMatrix);
+}
+floorLights.instanceMatrix.needsUpdate = true;
+
+/* 侧壁灯条（36 段 × 2 侧） */
+const wallLights = addTunnelInstances(new THREE.BoxGeometry(1.6, 0.05, 0.05), tunnelOrange, TUNNEL_SEGMENTS * 2);
+inst = 0;
+for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+  const x = (i - 3) * TUNNEL_SPACING;
+  tunnelMatrix.makeTranslation(x, 2.7, -4.9);
+  wallLights.setMatrixAt(inst++, tunnelMatrix);
+  tunnelMatrix.makeTranslation(x, 2.7, 4.9);
+  wallLights.setMatrixAt(inst++, tunnelMatrix);
+}
+wallLights.instanceMatrix.needsUpdate = true;
+
+/* 顶部横梁（36 段） */
+const topLights = addTunnelInstances(new THREE.BoxGeometry(0.07, 0.07, 9.8), tunnelWhite, TUNNEL_SEGMENTS);
+for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+  tunnelMatrix.makeTranslation((i - 3) * TUNNEL_SPACING, 3.5, 0);
+  topLights.setMatrixAt(i, tunnelMatrix);
+}
+topLights.instanceMatrix.needsUpdate = true;
+
+/* 每 8 米一圈的矩形门框：地面横梁 + 左右立柱，与顶部横梁组成完整方框 */
+const ringLights = addTunnelInstances(new THREE.BoxGeometry(1, 1, 1), tunnelOrange, TUNNEL_SEGMENTS * 3);
+let ringIdx = 0;
+for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+  const x = (i - 3) * TUNNEL_SPACING;
+  tunnelMatrix.makeScale(0.06, 0.06, 9.8);
+  tunnelMatrix.setPosition(x, 0.05, 0);
+  ringLights.setMatrixAt(ringIdx++, tunnelMatrix);
+  tunnelMatrix.makeScale(0.06, 3.5, 0.06);
+  tunnelMatrix.setPosition(x, 1.75, -4.9);
+  ringLights.setMatrixAt(ringIdx++, tunnelMatrix);
+  tunnelMatrix.makeScale(0.06, 3.5, 0.06);
+  tunnelMatrix.setPosition(x, 1.75, 4.9);
+  ringLights.setMatrixAt(ringIdx++, tunnelMatrix);
+}
+ringLights.instanceMatrix.needsUpdate = true;
+
+/* 隧道颜色随速度从深紫过渡到亮紫 */
+const TUNNEL_COLOR_SLOW = new THREE.Color(0x7a1aff);
+const TUNNEL_COLOR_FAST = new THREE.Color(0xc07cff);
 
 /* ================================================================
  * 8. 相机取景：让赛车约占视口宽度的 70%
@@ -1262,89 +1415,207 @@ controls.addEventListener('start', onInteractionStart);
 controls.addEventListener('end', scheduleResume);
 renderer.domElement.addEventListener('wheel', scheduleResume, { passive: true });
 
+/* ----------------------------------------------------------------
+ * 9.2 相机状态：环绕展示视角 ↔ 车尾第三视角
+ * ---------------------------------------------------------------- */
+const CHASE_POS = new THREE.Vector3(-10.5, 3.35, 2.0);  // 车尾后方更远处（拉大景别）
+/* 追尾视角的注视点必须与控制器目标完全一致，否则过渡结束瞬间会“跳视角” */
+const CHASE_TARGET = new THREE.Vector3(0.3, 0.6, 0);
+
+const camState = {
+  mode: 'orbit',                       // orbit / toChase / chase / toOrbit
+  t: 0,
+  dur: 1.5,                            // 环绕 → 追尾的过渡时长（秒）
+  fromPos: new THREE.Vector3(),
+  fromTarget: new THREE.Vector3(),
+  savedPos: camera.position.clone(),   // 记住环绕视角，用于复位
+  savedTarget: controls.target.clone(),
+};
+
+const launchBtn = document.getElementById('launchBtn');
+
+/** 相机状态机：用 smoothstep 平滑过渡，避免硬切 */
+function updateCamera(dt) {
+  if (camState.mode === 'toChase') {
+    camState.t += dt;
+    const k = Math.min(1, camState.t / camState.dur);
+    const e = k * k * (3 - 2 * k);
+    camera.position.lerpVectors(camState.fromPos, CHASE_POS, e);
+    camera.lookAt(new THREE.Vector3().lerpVectors(camState.fromTarget, CHASE_TARGET, e));
+    if (k >= 1) {
+      camState.mode = 'chase';
+      // 过渡结束后不再锁定机位：控制器目标放到车上，用户可自由环绕/缩放
+      controls.enabled = true;
+      controls.target.copy(CHASE_TARGET);
+      controls.minDistance = baseDistance * 0.5;
+      controls.maxDistance = baseDistance * 3.2;
+      controls.update();
+      // 镜头到位后才开始加速，形成「先转视角、再跑动」的节奏
+      if (drive.mode === 'waiting') {
+        drive.mode = 'launching';
+        drive.t = 0;
+      }
+    }
+  } else if (camState.mode === 'chase') {
+    // 第三视角不固定：完全交给 OrbitControls 的自由视角（带阻尼）
+  } else if (camState.mode === 'toOrbit') {
+    camState.t += dt;
+    const k = Math.min(1, camState.t / 1.2);
+    const e = k * k * (3 - 2 * k);
+    camera.position.lerpVectors(camState.fromPos, camState.savedPos, e);
+    camera.lookAt(new THREE.Vector3().lerpVectors(camState.fromTarget, camState.savedTarget, e));
+    if (k >= 1) {
+      camState.mode = 'orbit';
+      controls.target.copy(camState.savedTarget);
+      controls.minDistance = baseDistance * 0.55;
+      controls.maxDistance = baseDistance * 1.55;
+      controls.enabled = true;
+      controls.update();
+    }
+  }
+}
+
+/** 启动：镜头转向车尾，赛车开始加速 */
+function launchDrive() {
+  if (drive.mode !== 'idle') return;
+  drive.mode = 'waiting';       // 等镜头转到位后再开始加速
+  drive.t = 0;
+  drive.distance = 0;
+  camState.fromPos.copy(camera.position);
+  camState.fromTarget.copy(controls.target);
+  camState.savedPos.copy(camera.position);
+  camState.savedTarget.copy(controls.target);
+  camState.mode = 'toChase';
+  camState.t = 0;
+  controls.enabled = false;
+  launchBtn.textContent = '停止';
+}
+
+/** 停止：回到展示视角，速度平滑归零 */
+/** 停稳后从第三视角平滑回到展示视角 */
+function returnToShowcase() {
+  camState.fromPos.copy(camera.position);
+  camState.fromTarget.copy(CHASE_TARGET);
+  camState.mode = 'toOrbit';
+  camState.t = 0;
+  controls.enabled = false;
+}
+
+function stopDrive() {
+  if (drive.mode === 'idle' || drive.mode === 'stopping') return;
+  launchBtn.textContent = '启动';
+  // 还没开始跑（等镜头）或速度极低时，直接回展示视角
+  if (drive.mode === 'waiting' || drive.speed < 1) {
+    drive.mode = 'idle';
+    drive.speed = 0;
+    returnToShowcase();
+    return;
+  }
+  drive.mode = 'stopping';
+  drive.t = 0;
+  drive.stopFrom = drive.speed;   // 记录开始减速时的车速
+}
+
+launchBtn.addEventListener('click', () => {
+  if (drive.mode === 'idle') launchDrive();
+  else stopDrive();
+});
+
 /* ================================================================
  * 10. 速度系统 + 旋转联动
  * ================================================================ */
-/* 速度关键帧（秒 / km/h）：加速 → 极速 → 收油 → 再加速，形成循环 */
-const SPEED_KEYS = [
-  { t: 0.0, v: 38 },
-  { t: 2.2, v: 104 },
-  { t: 4.6, v: 226 },
-  { t: 6.6, v: 318 },
-  { t: 8.4, v: 350 },
-  { t: 11.2, v: 350 },
-  { t: 14.2, v: 238 },
-  { t: 17.4, v: 132 },
-  { t: 20.4, v: 46 },
-  { t: 22.6, v: 38 },
-];
-const SPEED_CYCLE = SPEED_KEYS[SPEED_KEYS.length - 1].t;
+/* 静止 → 点击启动 → 加速到 350km/h → 持续巡航 */
+const MAX_SPEED = 350;          // 最高车速（km/h）
+const LAUNCH_DURATION = 4.2;    // 0 → 350 的加速时长（秒）
+const STOP_DURATION = 4.0;      // 350 → 0 的减速时长（秒），让通道灯带慢慢变慢直至停住
+const DRIVE_SCALE = 0.32;       // 速度换算为地面后退速度的视觉系数
 
-let speedTime = 0;        // 速度动画累计时间
-let jump = 0;             // 随机跳变量，制造仪表“抖数”感
-let jumpTimer = 0.4;      // 下一次跳变的倒计时
-let shownSpeed = 0;       // 当前展示速度
-let lastBlur = -1;        // 上一次模糊值，避免每帧重写样式
+const drive = {
+  mode: 'idle',                 // idle 静止 / waiting 等镜头 / launching 加速 / driving 巡航 / stopping 减速
+  t: 0,                         // 当前阶段累计时间
+  speed: 0,                     // 当前车速（km/h）
+  distance: 0,                  // 累计行驶距离，用于地面滚动
+  stopFrom: 0,                  // 减速起始车速
+};
 
-/** 两关键帧之间用 smoothstep 缓动，速度变化不会生硬 */
-function sampleSpeed(t) {
-  for (let i = 0; i < SPEED_KEYS.length - 1; i++) {
-    const a = SPEED_KEYS[i];
-    const b = SPEED_KEYS[i + 1];
-    if (t >= a.t && t <= b.t) {
-      const k = (t - a.t) / (b.t - a.t);
-      const eased = k * k * (3 - 2 * k);
-      return THREE.MathUtils.lerp(a.v, b.v, eased);
-    }
-  }
-  return SPEED_KEYS[SPEED_KEYS.length - 1].v;
-}
+let jump = 0;                   // 随机跳变量，制造仪表“抖数”感
+let jumpTimer = 0.5;
+let shownSpeed = 0;             // 当前展示速度
+let lastBlur = -1;              // 上一次模糊值，避免每帧重写样式
 
 /**
- * 每帧更新速度显示：
- * 1) 关键帧插值得到基础速度（0–350）
- * 2) 叠加随机跳变（模拟真实车载数据跳动）
+ * 每帧更新速度：
+ * 1) 按状态机推进速度（启动加速 / 巡航 / 减速归零）
+ * 2) 行驶中叠加小幅随机跳动
  * 3) 用 filter: blur 实现数字跳变时的模糊拖影
- * 4) 返回归一化速度，供旋转速度使用
+ * 4) 返回归一化速度（0–1）
  */
 function updateSpeed(dt) {
-  speedTime = (speedTime + dt) % SPEED_CYCLE;
-
-  const base = sampleSpeed(speedTime);
-
-  // 随机跳变：每 0.7–1.6 秒产生一次 ±16km/h 的偏移，并指数衰减
-  jumpTimer -= dt;
-  if (jumpTimer <= 0) {
-    jump = (Math.random() * 2 - 1) * 16;
-    jumpTimer = 0.7 + Math.random() * 0.9;
+  if (drive.mode === 'launching') {
+    drive.t += dt;
+    const k = Math.min(1, drive.t / LAUNCH_DURATION);
+    drive.speed = MAX_SPEED * Math.pow(k, 1.7);   // 前段慢、后段快的加速曲线
+    if (k >= 1) drive.mode = 'driving';
+  } else if (drive.mode === 'driving') {
+    drive.speed += (MAX_SPEED - drive.speed) * (1 - Math.exp(-dt * 3));
+  } else if (drive.mode === 'stopping') {
+    // 平滑减速：smoothstep 让初段和末段都更柔和，速度表随之下落到 0
+    drive.t += dt;
+    // 车速越低，减速时长越短，避免低速时拖沓
+    const dur = Math.max(0.8, STOP_DURATION * (drive.stopFrom / MAX_SPEED));
+    const k = Math.min(1, drive.t / dur);
+    const e = k * k * (3 - 2 * k);
+    drive.speed = drive.stopFrom * (1 - e);
+    if (k >= 1) {
+      // 完全停稳后再切回展示视角
+      drive.speed = 0;
+      drive.mode = 'idle';
+      returnToShowcase();
+    }
+  } else {
+    drive.speed = 0;
   }
-  jump *= Math.exp(-dt * 7.5);
 
-  const value = THREE.MathUtils.clamp(base + jump, 0, 350);
+  if (drive.speed > 1) {
+    jumpTimer -= dt;
+    if (jumpTimer <= 0) {
+      jump = (Math.random() * 2 - 1) * 8;
+      jumpTimer = 0.6 + Math.random() * 0.8;
+    }
+    jump *= Math.exp(-dt * 7.5);
+  } else {
+    jump = 0;
+  }
+
+  const value = THREE.MathUtils.clamp(drive.speed + jump * 0.35, 0, MAX_SPEED);
   const text = String(Math.round(value));
-
   if (speedEl.textContent !== text) speedEl.textContent = text;
 
-  // 模糊强度与每帧速度变化量成正比（0–2.6px），越小越细腻
-  const blur = Math.min(2.6, Math.abs(value - shownSpeed) * 1.1);
+  // 模糊强度与每帧速度变化量成正比（最高 3.2px）
+  const blur = Math.min(3.2, Math.abs(value - shownSpeed) * 1.15);
   if (Math.abs(blur - lastBlur) > 0.04) {
-    speedEl.style.filter = `blur(${blur.toFixed(2)}px) drop-shadow(0 0 26px rgba(255,110,0,0.45))`;
+    speedEl.style.filter = `blur(${blur.toFixed(2)}px) drop-shadow(0 0 26px rgba(150,80,255,0.5))`;
     speedEl.style.transform = `scale(${(1 + blur * 0.006).toFixed(4)})`;
     lastBlur = blur;
   }
-
   shownSpeed = value;
-  return THREE.MathUtils.clamp(base / 350, 0, 1);
+
+  // km/h → m/s，再乘视觉系数得到隧道后退距离（减速时也继续推进，灯带会越来越慢）
+  if (drive.mode === 'launching' || drive.mode === 'driving' || drive.mode === 'stopping') {
+    drive.distance += (value / 3.6) * DRIVE_SCALE * dt;
+  }
+  return THREE.MathUtils.clamp(value / MAX_SPEED, 0, 1);
 }
 
-/* 旋转角速度（rad/s）：与速度线性联动，并做指数平滑 */
-const spin = { current: 0.24, target: 0.24, norm: 0 };
+/* 静止时保留缓慢的展示旋转；启动后车头回正、不再自转 */
+const spin = { current: 0.12, norm: 0 };
 
 function updateSpin(dt) {
-  // 速度 38km/h ≈ 0.18rad/s；350km/h ≈ 1.0rad/s（保证高速时依然优雅，不至于晃眼）
-  spin.target = paused ? 0 : THREE.MathUtils.lerp(0.18, 1.0, spin.norm);
-  spin.current += (spin.target - spin.current) * (1 - Math.exp(-dt * 5.0));
+  const idle = drive.mode === 'idle';
+  const target = idle && !paused ? 0.12 : 0;
+  spin.current += (target - spin.current) * (1 - Math.exp(-dt * 4.5));
   carRoot.rotation.y += spin.current * dt;
+  if (!idle) carRoot.rotation.y *= Math.exp(-dt * 6);   // 行驶时平滑回正
 }
 
 /* ================================================================
@@ -1354,11 +1625,17 @@ function tryLoadExternalModel() {
   if (!MODEL_URLS.length) return;
 
   const loader = new GLTFLoader();
+  // Draco 压缩模型需要先挂载解码器，否则解析会直接失败
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
+  dracoLoader.setDecoderConfig({ type: 'js' });
+  loader.setDRACOLoader(dracoLoader);
   let index = 0;
 
   const loadNext = () => {
     if (index >= MODEL_URLS.length) {
-      showToast('在线模型加载失败，已启用内置迈凯伦 F1 赛车模型');
+      modelSettled = true;      // 失败也结束等待，但绝不回退显示内置车
+      showToast('模型加载失败，请刷新页面重试');
       return;
     }
     const url = MODEL_URLS[index++];
@@ -1371,7 +1648,7 @@ function tryLoadExternalModel() {
   const onLoaded = (gltf) => {
     const model = gltf.scene;
 
-    // 统一尺寸：最长边（车长）归一化到 5.7 米
+    // 统一尺寸：最长边（车长）归一化到 CAR_LENGTH 米
     const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
     const longest = Math.max(size.x, size.z) || 1;
@@ -1398,6 +1675,11 @@ function tryLoadExternalModel() {
 
     carRoot.remove(lod);
     carRoot.add(model);
+    // 收集拆分出来的四个车轮节点，用于逐帧滚动
+    model.traverse((o) => {
+      if (o.name.indexOf('WHEEL_') === 0) wheelSpinners.push(o);
+    });
+    modelSettled = true;        // 模型就绪后再淡出加载层，避免 F1 闪现
   };
 
   loadNext();
@@ -1434,11 +1716,15 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => window.setTimeout(resize, 220));
 
+/* 兜底：网络异常时最多等待 12 秒，随后隐去加载层 */
+window.setTimeout(() => { modelSettled = true; }, 12000);
+
 /* ================================================================
  * 13. 渲染主循环
  * ================================================================ */
 const clock = new THREE.Clock();
 let ready = false;
+let driveClock = 0;          // 隧道灯光脉动计时
 
 function markReady() {
   if (ready) return;
@@ -1448,20 +1734,45 @@ function markReady() {
   window.setTimeout(() => loaderEl.remove(), 900);
 }
 
+/** 外部模型就绪（成功或失败）后才隐藏加载层，确保不会先闪出内置车 */
+let modelSettled = false;
+
+/* 车轮节点（GLB 中已拆分为 WHEEL_* 独立节点），行驶时按车速滚动 */
+const wheelSpinners = [];
+const WHEEL_AXIS = new THREE.Vector3(0, 0, 1);   // 车轮轴向（车身宽度方向）
+const WHEEL_RADIUS = 0.33;                        // 轮胎半径（米）
+
 function tick() {
   requestAnimationFrame(tick);
 
   // 限制单帧最大步长，标签页切回来时不会出现瞬间跳变
   const dt = Math.min(clock.getDelta(), 0.05);
+  driveClock += dt;
 
   spin.norm = updateSpeed(dt);
   updateSpin(dt);
+  updateCamera(dt);
+
+  // 轮胎滚动：ω = v / r（限幅 26 rad/s，避免高速频闪），方向与前进方向一致
+  if (wheelSpinners.length) {
+    const omega = Math.min((drive.speed / 3.6) / WHEEL_RADIUS, 26);
+    for (let i = 0; i < wheelSpinners.length; i++) {
+      wheelSpinners[i].rotateOnWorldAxis(WHEEL_AXIS, -omega * dt);
+    }
+  }
+
+  // 隧道常驻显示（展示态较暗），行驶时增亮并沿 X 轴循环后退
+  const tunnelPower = 0.55 + 0.45 * Math.min(1, spin.norm * 1.6);
+  tunnelOrange.opacity = tunnelPower * (0.42 + 0.06 * Math.sin(driveClock * 4));
+  tunnelWhite.opacity = tunnelPower * (0.50 + 0.07 * Math.sin(driveClock * 3 + 1.3));
+  tunnelOrange.color.copy(TUNNEL_COLOR_SLOW).lerp(TUNNEL_COLOR_FAST, Math.min(1, spin.norm * 1.4));
+  tunnelGroup.position.x = -(drive.distance % TUNNEL_SPACING);
 
   lod.update(camera);        // 依据相机距离切换 LOD 细节层
-  controls.update();         // 阻尼需要逐帧更新
+  if (camState.mode === 'orbit' || camState.mode === 'chase') controls.update();
   renderer.render(scene, camera);
 
-  markReady();
+  if (modelSettled) markReady();
 }
 
 /* 启动 */
