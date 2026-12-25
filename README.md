@@ -2,7 +2,7 @@
 
 基于 **Three.js** 的迈凯伦 P1 混合动力超跑 3D 交互展示页：赛车静置于紫色霓虹隧道中缓慢旋转，点击「启动」后镜头沿弧线丝滑切到车尾第三视角，赛车在通道中加速跑动，轮胎随车速滚动、灯带向后掠过。底部按键坞可进入**发动机剖视 / 流线空气动力学 / IPAS 混动能量流**三个专项功能。纯深色科技风，无前端框架、无构建步骤。
 
-**在线体验**：<https://mclaren-p1-3d.app.workbuddy.host/?sharecode=LVLUS6SEAP>
+**在线体验**：<https://37nvpb6xl9ibgwzqrwv.traesite.cn>
 
 > 页面通过 jsDelivr 加载 Three.js 与 Draco 解码器，模型文件随站点部署在 `models/` 目录；首次访问需保持联网。
 
